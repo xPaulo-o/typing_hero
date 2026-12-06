@@ -2,49 +2,92 @@ import pygame
 import random
 import sys
 import unicodedata
-from settings import * 
-from fases import fases # Importa o dicionário de fases
-from gamedata import load_game_data, save_game_data # Importa as funções de save/load
-from performance import text_cache, performance_monitor, detect_hardware_capabilities
+
+import win95 as ui
+import sfx
+from lang import t, set_language, get_language, LANGUAGES
+from words_i18n import WORDS
+from settings import *
+from fases import fases  # Importa o dicionário de fases
+from gamedata import load_game_data, save_game_data  # Importa as funções de save/load
+from performance import performance_monitor, detect_hardware_capabilities
 
 pygame.init()
-pygame.mixer.init() 
-
+pygame.mixer.init()
 
 try:
     BUTTON_CLICK_SOUND = pygame.mixer.Sound(BUTTON_CLICK_SOUND_PATH)
 except pygame.error as e:
     print(f"Erro ao carregar som de clique: {e}")
-    BUTTON_CLICK_SOUND = None 
+    BUTTON_CLICK_SOUND = None
 
-
-
-DISPLAY_INFO = pygame.display.Info()
-WIDTH, HEIGHT = DISPLAY_INFO.current_w, DISPLAY_INFO.current_h
-screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Typing Hero")
-clock = pygame.time.Clock()
-
-# Detecta hardware e ajusta FPS alvo
+# Detecta hardware (antes de criar a janela, enquanto Info() ainda reporta o desktop real)
 hardware_info = detect_hardware_capabilities()
 target_fps = hardware_info["suggested_fps"]
 performance_monitor.target_fps = target_fps
 print(f"Hardware detectado: {hardware_info['tier']} - FPS alvo: {target_fps}")
 
-font_size = WIDTH // 53
-font = pygame.font.SysFont("Arial", font_size)
+# O jogo é desenhado em 960x540 e o Pygame escala (pixels grandes, estilo retrô).
+# O mouse já chega em coordenadas lógicas graças à flag SCALED.
+_flags = pygame.SCALED | pygame.RESIZABLE
+if FULLSCREEN_MODE:
+    _flags |= pygame.FULLSCREEN
+try:
+    screen = pygame.display.set_mode((WIDTH, HEIGHT), _flags)
+except pygame.error:
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Typing Hero")
+try:
+    pygame.display.set_icon(pygame.image.load(WINDOW_ICON_PATH))
+except (pygame.error, FileNotFoundError) as e:
+    print(f"Erro ao carregar o ícone da janela: {e}")
+clock = pygame.time.Clock()
 
 game_data = load_game_data()
 max_scores = game_data.get("max_scores", {})
-unlocked_fases = game_data.get("unlocked_fases", [1]) # Começa com a fase 1 desbloqueada
+unlocked_fases = game_data.get("unlocked_fases", [1])  # Começa com a fase 1 desbloqueada
+set_language(game_data.get("language", "pt"))
 
-
+fase_atual = 1
+NEW_WORD_EVENT = pygame.USEREVENT + 1
 
 try:
     pygame.mixer.music.load(MUSIC_MENU_PATH)
 except pygame.error as e:
     print(f"Erro ao carregar música do menu: {e}")
 
+
+# ==========================================================================
+# Palavras por idioma
+# ==========================================================================
+def get_word_pool(fase):
+    """
+    Português usa as listas de fases.py. Inglês/Espanhol usam words_i18n.py com o MESMO
+    tamanho de palavra da fase (fase 3 = palavras de 5 letras, etc.).
+    """
+    data = fases[fase]
+    lang = get_language()
+    if lang == "pt" or lang not in WORDS:
+        return data["palavras"]
+    lengths = sorted({len(w) for w in data["palavras"]})
+    table = WORDS[lang]
+    if len(lengths) == 1:
+        return list(table.get(lengths[0], [])) or data["palavras"]
+    pool = []
+    for n in lengths:  # fase mista (última): um pouco de cada tamanho
+        pool.extend(table.get(n, [])[:25])
+    return pool or data["palavras"]
+
+
+def save_language(code):
+    set_language(code)
+    game_data["language"] = code
+    save_game_data(game_data)
+
+
+# ==========================================================================
+# Áudio
+# ==========================================================================
 def play_menu_music():
     try:
         pygame.mixer.music.load(MUSIC_MENU_PATH)
@@ -52,108 +95,11 @@ def play_menu_music():
     except pygame.error as e:
         print(f"Erro ao carregar ou tocar música do menu: {e}")
 
-    
-
-
-def new_word(word_pool, min_speed, max_speed): # Adicionado min_speed e max_speed para velocidade das letras caindo
-    word = random.choice(word_pool)
-    is_special = random.random() < SPECIAL_WORD_CHANCE
-    return {
-        "word": word,
-        "x": random.randint(WIDTH // 20, WIDTH - WIDTH // 4),
-        "y": WORD_INITIAL_Y_OFFSET,
-        "speed": random.randint(min_speed, max_speed), # Usa as velocidades da fase
-        "special": is_special,
-        "color": CYAN if is_special else WHITE
-    }
-
-def draw_game_over(final_score):
-    screen.blit(GAME_OVER, (0, 0)) 
-    
-    text = f"Pontuação Final: {final_score}"
-    font = pygame.font.SysFont(None, 48)
-
-    # Centraliza o texto horizontalmente
-    text_surface_temp = font.render(text, True, WHITE)
-    text_x = (WIDTH - text_surface_temp.get_width()) // 2
-    text_y = int(HEIGHT * 0.25)  # 25% da altura da tela
-
-    draw_text_with_outline(
-        text,
-        font,
-        text_color= WHITE,   
-        outline_color= BLACK,       
-        bg_color= None,       
-        pos=(text_x, text_y),
-        screen=screen
-    )
- 
-
-
-    # Botões centralizados
-    button_width = 300
-    button_height = 60
-    button_spacing = 20  # Espaçamento entre botões
-    
-    # Calcula posição central dos botões
-    total_buttons_height = (button_height * 2) + button_spacing
-    start_y = (HEIGHT - total_buttons_height) // 2
-    
-    retry_rect = pygame.Rect(
-        (WIDTH - button_width) // 2,  # Centralizado horizontalmente
-        start_y,  # Primeiro botão
-        button_width,
-        button_height
-    )
-    menu_rect = pygame.Rect(
-        (WIDTH - button_width) // 2,  # Centralizado horizontalmente
-        start_y + button_height + button_spacing,  # Segundo botão
-        button_width,
-        button_height
-    )
-
-    while True:
-
-        mouse_pos = pygame.mouse.get_pos()
-
-        # Lista de botões: (retângulo, texto)
-        botoes = [
-            (retry_rect, "Reiniciar Fase"),
-            (menu_rect, "Menu Principal")
-        ]
-
-        for rect, label in botoes:
-            cor = LIGHT_GRAY if rect.collidepoint(mouse_pos) else BLACK
-            pygame.draw.rect(screen, cor, rect, border_radius=20)
-
-            texto = font.render(label, True, WHITE)
-            screen.blit(
-                texto,
-                (
-                    rect.centerx - texto.get_width() // 2,
-                    rect.centery - texto.get_height() // 2
-                )
-            )
-
-        pygame.display.flip()
-
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-
-            elif event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:  # Clique esquerdo
-                    if retry_rect.collidepoint(event.pos):
-                        play_button_click_sound()
-                        return "game"
-                    elif menu_rect.collidepoint(event.pos):
-                        play_button_click_sound()
-                        return "menu"
 
 def stop_music():
     """Para qualquer música que esteja tocando."""
     pygame.mixer.music.stop()
+
 
 def play_button_click_sound():
     """Toca o som do clique do botão, se disponível."""
@@ -161,76 +107,267 @@ def play_button_click_sound():
         BUTTON_CLICK_SOUND.play()
 
 
+# ==========================================================================
+# Palavras que caem (cada uma é uma janelinha do Windows 95)
+# ==========================================================================
+def new_word(word_pool, min_speed, max_speed):
+    word = random.choice(word_pool)
+    is_special = random.random() < SPECIAL_WORD_CHANCE
+
+    wfont = ui.get_font(16)
+    tfont = ui.get_font(11, True)
+    title = t("bonus_title") if is_special else random.choice(t("word_titles"))
+    w = max(wfont.size(word)[0] + 26, tfont.size(title)[0] + 34)
+    h = 2 + 14 + 2 + wfont.get_height() + 14 + 2
+
+    return {
+        "word": word,
+        "title": title,
+        "x": random.randint(10, WIDTH - w - 10),
+        "y": float(WORD_INITIAL_Y_OFFSET),
+        "w": w,
+        "h": h,
+        "speed": random.randint(min_speed, max_speed) * SPEED_SCALE,  # Usa as velocidades da fase
+        "special": is_special,
+    }
+
+
+def draw_word(word, typed):
+    rect = pygame.Rect(word["x"], int(word["y"]), word["w"], word["h"])
+    parts = ui.draw_window(
+        screen, rect, word["title"], controls=("close",), compact=True,
+        title_color=ui.PURPLE if word["special"] else ui.NAVY,
+    )
+    font = ui.get_font(16)
+    text = word["word"]
+    total_w = font.size(text)[0]
+    x = parts.client.centerx - total_w // 2
+    y = parts.client.centery - font.get_height() // 2
+
+    # Letras já digitadas ficam em azul
+    done = len(typed) if typed and text.startswith(typed) else 0
+    if done:
+        prefix_w = font.size(text[:done])[0]
+        ui.draw_text(screen, text[:done], font, ui.BLUE, (x, y))
+        ui.draw_text(screen, text[done:], font, ui.BLACK, (x + prefix_w, y))
+    else:
+        ui.draw_text(screen, text, font, ui.BLACK, (x, y))
+
+
+def spawn_error_popup(popups, message, floor_y, sticky=False):
+    """
+    Cria uma janelinha de erro. Normal: some sozinha em ~1 s (máx. 4).
+    sticky (energia baixa): fica até clicar em OK/X, ou até a energia se recuperar.
+    """
+    if not ERROR_POPUPS and not sticky:
+        return
+    w, h = 280, 86
+    x = random.randint(20, WIDTH - w - 20)
+    y = random.randint(WORD_INITIAL_Y_OFFSET + 20, max(WORD_INITIAL_Y_OFFSET + 21, floor_y - h - 20))
+    rect = pygame.Rect(x, y, w, h)
+    parts = ui.window_parts(rect, controls=("close",))
+    c = parts.client
+    popups.append({"rect": rect, "msg": message, "title": random.choice(t("error_titles")),
+                   "born": pygame.time.get_ticks(), "sticky": sticky,
+                   "ok": pygame.Rect(c.right - 70, c.bottom - 28, 60, 22), "close": parts.close})
+    limit = MAX_LOW_ENERGY_POPUPS if sticky else 4
+    same = [p for p in popups if p["sticky"] == sticky]
+    for old in same[:-limit]:
+        popups.remove(old)
+
+
+def click_error_popups(popups, pos):
+    """Clique em OK ou no X fecha a janelinha (a de cima primeiro). Retorna True se fechou alguma."""
+    for p in reversed(popups):
+        if p["ok"].collidepoint(pos) or (p["close"] and p["close"].collidepoint(pos)):
+            popups.remove(p)
+            return True
+    return False
+
+
+def draw_error_popups(popups):
+    now = pygame.time.get_ticks()
+    popups[:] = [p for p in popups if p["sticky"] or now - p["born"] < ERROR_POPUP_MS]
+    font = ui.get_font(13)
+    for p in popups:
+        parts = ui.draw_window(screen, p["rect"], p["title"], controls=("close",))
+        c = parts.client
+        ui.draw_icon(screen, "error", (c.x + 10, c.y + 10))
+        ui.draw_text(screen, ui.fit_text(p["msg"], font, c.w - 64), font, ui.BLACK, (c.x + 54, c.y + 12))
+        ok = ui.Button(p["ok"], t("ok"), default=True)
+        ok.draw(screen, font)
+
+
+def draw_hud(score, bar_value, bonus_mode, combo):
+    bold = ui.get_font(14, True)
+
+    # Placar
+    p = ui.draw_window(screen, (8, 8, 200, 52), t("scoreboard"), icon="app")
+    ui.draw_text(screen, t("points", score=score), bold, ui.BLACK, p.client.center, anchor="center")
+
+    # Fase / combo
+    p = ui.draw_window(screen, (WIDTH // 2 - 100, 8, 200, 52), t("level_n", n=fase_atual), icon="folder")
+    if bonus_mode:
+        ui.draw_text(screen, t("bonus_mode"), bold, ui.DARK_RED, p.client.center, anchor="center")
+    elif combo >= 1:
+        mult = min(combo // 10 + 1, COMBO_MAX_MULTIPLIER_BASE)
+        ui.draw_text(screen, t("combo", mult=mult), bold, ui.NAVY, p.client.center, anchor="center")
+    else:
+        ui.draw_text(screen, t("combo_none"), ui.get_font(13), ui.SHADOW, p.client.center, anchor="center")
+
+    # Energia
+    p = ui.draw_window(screen, (WIDTH - 308, 8, 300, 52), t("energy"), icon="computer")
+    bar_color = ui.GOLD if bonus_mode else (ui.DARK_RED if bar_value <= MAX_ENERGY * 0.25 else ui.NAVY)
+    ui.draw_progress(screen, p.client.inflate(-12, -10), bar_value, MAX_ENERGY, bar_color)
+
+
+# ==========================================================================
+# Diálogos (Pausa, Game Over, Fase concluída)
+# ==========================================================================
+def draw_game_over(final_score):
+    choice = ui.message_box(
+        screen, clock, t("gameover_title"),
+        [t("final_score", score=final_score), "", t("energy_zero")],
+        icon="error", buttons=[t("restart_level"), t("main_menu")],
+        default=0, cancel=1, on_click=play_button_click_sound,
+    )
+    return "game" if choice == 0 else "menu"
+
 
 def pause_menu():
+    pygame.mixer.music.pause()  # Pausa a música ao entrar no menu de pausa
 
-    pygame.mixer.music.pause() # Pausa a música ao entrar no menu de pausa
+    choice = ui.message_box(
+        screen, clock, t("paused_title"),
+        [t("paused_text"), "", t("paused_ask")],
+        icon="info", buttons=[t("resume"), t("restart_level"), t("main_menu")],
+        default=0, cancel=0, on_click=play_button_click_sound,
+    )
+    if choice == 0:
+        pygame.mixer.music.unpause()  # Retoma a música
+        return "resume"
+    pygame.mixer.music.stop()
+    return "restart" if choice == 1 else "menu"
+
+
+def draw_fase_concluida(score):
+    choice = ui.message_box(
+        screen, clock, t("done_title"),
+        [t("done_text"), "", t("score_line", score=score)],
+        icon="info", buttons=[t("select_level"), t("restart_level"), t("main_menu")],
+        default=0, cancel=2, on_click=play_button_click_sound,
+    )
+    return ("levels", "restart", "menu")[choice]
+
+
+def language_dialog():
+    """Janela "Idioma" com botões de rádio. Retorna True se o idioma mudou."""
+    background = screen.copy()
+    font = ui.get_font(13)
+    codes = [code for code, _ in LANGUAGES]
+    selected = codes.index(get_language()) if get_language() in codes else 0
+
+    w, h = 300, 190
+    rect = pygame.Rect((WIDTH - w) // 2, (HEIGHT - ui.TASKBAR_H - h) // 2, w, h)
+    parts = ui.window_parts(rect, controls=("close",))
+    c = parts.client
+    row_rects = [pygame.Rect(c.x + 24, c.y + 36 + i * 26, c.w - 48, 22) for i in range(len(codes))]
+    ok_btn = ui.Button((c.right - 10 - 80 * 2 - 8, c.bottom - 12 - 24, 80, 24), t("ok"), default=True)
+    cancel_btn = ui.Button((c.right - 10 - 80, c.bottom - 12 - 24, 80, 24), t("cancel"))
 
     while True:
-
-        screen.blit(IMG_PAUSE, (0, 0)) 
-
-        resume_rect = pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 - 50, 200, 50)
-        retry_rect = pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 10, 200, 50)
-        menu_rect = pygame.Rect(WIDTH // 2 - 100, HEIGHT // 2 + 70, 200, 50)
-
-        draw_button(screen, resume_rect, "Retomar", BLACK, LIGHT_GRAY, font) 
-        draw_button(screen, retry_rect, "Reiniciar Fase", BLACK, LIGHT_GRAY, font) 
-        draw_button(screen, menu_rect, "Menu Principal", BLACK, LIGHT_GRAY, font) 
-        
+        screen.blit(background, (0, 0))
+        ui.draw_window(screen, rect, t("language_title"), icon="computer", controls=("close",))
+        ui.draw_text(screen, t("language_prompt"), font, ui.BLACK, (c.x + 12, c.y + 10))
+        for i, (code, name) in enumerate(LANGUAGES):
+            rr = row_rects[i]
+            ui.draw_radio(screen, (rr.x + 8, rr.centery), i == selected)
+            ui.draw_text(screen, name, font, ui.BLACK, (rr.x + 26, rr.centery - font.get_height() // 2))
+            if i == selected:
+                ui.dotted_rect(screen, pygame.Rect(rr.x + 22, rr.y, font.size(name)[0] + 8, rr.h))
+        ok_btn.draw(screen, font)
+        cancel_btn.draw(screen, font)
         pygame.display.flip()
 
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-
-                if resume_rect.collidepoint(event.pos):
-                    play_button_click_sound()
-                    pygame.mixer.music.unpause() # Retoma a música
-                    return "resume"  # Retorna para main_game continuar
-                elif retry_rect.collidepoint(event.pos):
-                    play_button_click_sound()
-                    pygame.mixer.music.stop() # Para a música para reiniciar a fase
-                    return "restart" # Retorna para run_game reiniciar a fase
-                elif menu_rect.collidepoint(event.pos):
-                    play_button_click_sound()
-                    pygame.mixer.music.stop() # Para a música para ir ao menu principal
-                    return "menu" # Retorna para run_game ir ao menu principal
-            elif event.type == pygame.KEYDOWN:
+            if ui.process_system_event(event):
+                continue
+            if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
+                    return False
+                if event.key == pygame.K_UP:
+                    selected = (selected - 1) % len(codes)
+                elif event.key == pygame.K_DOWN:
+                    selected = (selected + 1) % len(codes)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     play_button_click_sound()
-                    pygame.mixer.music.unpause() # Retoma a música
-                    return "resume"
+                    changed = codes[selected] != get_language()
+                    if changed:
+                        save_language(codes[selected])
+                    return changed
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                for i, rr in enumerate(row_rects):
+                    if rr.collidepoint(event.pos):
+                        selected = i
+                if parts.close and parts.close.collidepoint(event.pos):
+                    return False
+            if ok_btn.handle(event):
+                play_button_click_sound()
+                changed = codes[selected] != get_language()
+                if changed:
+                    save_language(codes[selected])
+                return changed
+            if cancel_btn.handle(event):
+                play_button_click_sound()
+                return False
+        clock.tick(60)
 
-        clock.tick(60)  # Usa clock.tick em vez de delay para melhor controle
+
+# ==========================================================================
+# Gameplay
+# ==========================================================================
+def _save_progress(score):
+    """Salva recorde e desbloqueia a próxima fase (mesma regra de antes)."""
+    if score > max_scores.get(str(fase_atual), 0):
+        max_scores[str(fase_atual)] = score
+        game_data["max_scores"] = max_scores
+        save_game_data(game_data)
+
+    if score > 0 and (fase_atual + 1) in fases and (fase_atual + 1) not in unlocked_fases:
+        unlocked_fases.append(fase_atual + 1)
+        unlocked_fases.sort()
+        game_data["unlocked_fases"] = unlocked_fases
+        save_game_data(game_data)
+
 
 def main_game():
-    global fase_atual, max_scores, unlocked_fases
+    try:
+        return _play_level()
+    finally:
+        pygame.time.set_timer(NEW_WORD_EVENT, 0)  # não deixa o timer vivo fora da fase
+
+
+def _play_level():
+    global fase_atual
 
     falling_words = []
+    error_popups = []
+    last_low_spawn = 0
     input_text = ""
     score = 0
     bar_value = INITIAL_ENERGY
     bonus_mode = False
     combo = 0
 
-    frame_index = 0
-    frame_timer = 0
-    FRAME_DURATION = 100  # milissegundos por frame
-
-    stop_music() 
+    stop_music()
 
     # Pega as configurações da fase atual do dicionário 'fases'
     if fase_atual not in fases:
         print(f"Erro: Fase {fase_atual} não encontrada no dicionário de fases. Voltando para a Fase 1.")
         fase_atual = 1
-        current_fase_data = fases[fase_atual]
-    else:
-        current_fase_data = fases[fase_atual]
+    current_fase_data = fases[fase_atual]
 
-    word_list = current_fase_data["palavras"]
+    word_list = get_word_pool(fase_atual)
     current_min_speed = current_fase_data["min_speed"]
     current_max_speed = current_fase_data["max_speed"]
 
@@ -241,7 +378,7 @@ def main_game():
     backspace_held = False
     backspace_timer = 0
     initial_backspace_delay = 300  # ms antes de começar a apagar continuamente
-    repeat_backspace_interval = 50 # ms entre cada apagada contínua
+    repeat_backspace_interval = 50  # ms entre cada apagada contínua
 
     # Carrega e toca a música da gameplay
     try:
@@ -250,59 +387,42 @@ def main_game():
     except pygame.error as e:
         print(f"Erro ao carregar ou tocar música da gameplay: {e}")
 
-    NEW_WORD_EVENT = pygame.USEREVENT + 1
     pygame.time.set_timer(NEW_WORD_EVENT, WORD_SPAWN_INTERVAL_MS)
 
-    running = True
-    while running:
+    # Janela de entrada (também serve de "chão": a palavra que encosta nela conta como perdida)
+    input_rect = pygame.Rect((WIDTH - 380) // 2, HEIGHT - ui.TASKBAR_H - 66, 380, 60)
+    floor_y = input_rect.top - 4
+
+    while True:
         frame_start = pygame.time.get_ticks()
-        frame_timer += clock.get_time()
-        
-        # Pula frames de animação se performance estiver baixa
-        if not performance_monitor.should_skip_frame():
-            if frame_timer >= FRAME_DURATION:
-                frame_timer = 0
-                frame_index = (frame_index + 1) % ANIMATED_BG_FRAME_COUNT
-        
-        screen.blit(ANIMATED_BG_FRAMES[frame_index], (0, 0))
 
         # Verifica o tempo da música para aumentar a velocidade das palavras
         if not accelerated_speed and pygame.mixer.music.get_busy() and \
-           pygame.mixer.music.get_pos() >= MUSIC_ACCELERATION_TIME_MS:
-
-            print("Acelerando a velocidade das palavras!") 
+                pygame.mixer.music.get_pos() >= MUSIC_ACCELERATION_TIME_MS:
+            print("Acelerando a velocidade das palavras!")
             current_min_speed *= 2  # Dobra a velocidade mínima
             current_max_speed *= 2  # Dobra a velocidade máxima
-            accelerated_speed = True # Garante que só acelere uma vez
-
+            accelerated_speed = True  # Garante que só acelere uma vez
 
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            elif event.type == pygame.KEYDOWN:
+            if ui.process_system_event(event):
+                continue
+            if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     action = pause_menu()
-                    if action == "resume":
-                        # Se a música estava tocando e foi pausada, retome-a
-                        if pygame.mixer.music.get_busy():
-                            pygame.mixer.music.unpause()
-                        pass # Continua o loop do jogo
-                    elif action == "restart":
-                        pygame.mixer.music.stop() # Para a música antes de reiniciar
-                        return "restart" 
+                    if action == "restart":
+                        return "restart"
                     elif action == "menu":
-                        pygame.mixer.music.stop() # Para a música antes de voltar ao menu
                         return "menu"
+                    backspace_held = False
                 elif event.key == pygame.K_BACKSPACE:
-                    if input_text: # Apaga um caractere imediatamente ao primeiro toque
+                    if input_text:  # Apaga um caractere imediatamente ao primeiro toque
                         input_text = input_text[:-1]
                     backspace_held = True
-                    backspace_timer = 0 # Reseta o timer ao pressionar
+                    backspace_timer = 0  # Reseta o timer ao pressionar
                 elif event.key == pygame.K_RETURN:
                     matched = False
                     input_lower = input_text.lower()
-                    # Otimizado: busca direta em vez de loop completo
                     for i, word in enumerate(falling_words):
                         if input_lower == word["word"]:
                             special_bonus = BONUS_MODE_COMBO_ADDITION if word.get("special") else 0
@@ -313,7 +433,6 @@ def main_game():
                             score += points * total_multiplier
 
                             bar_value = min(bar_value + ENERGY_GAIN_ON_CORRECT, MAX_ENERGY)
-                            # Remove por índice (mais eficiente)
                             falling_words.pop(i)
                             combo += 1
                             matched = True
@@ -321,20 +440,25 @@ def main_game():
                     if not matched:
                         bar_value = max(bar_value - ENERGY_LOSS_ON_INCORRECT, MIN_ENERGY_FOR_GAME_OVER)
                         combo = 0
+                        sfx.play("error")
+                        spawn_error_popup(error_popups, t("err_wrong"), floor_y)
                     input_text = ""
                 else:
                     if event.unicode:
                         if unicodedata.combining(event.unicode):
                             continue
-                        if event.unicode == "~": # Evita bug do til 
+                        if event.unicode == "~":  # Evita bug do til
                             continue
-                        input_text += event.unicode
+                        if event.unicode.isprintable():
+                            input_text += event.unicode
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if click_error_popups(error_popups, event.pos):
+                    play_button_click_sound()
             elif event.type == pygame.KEYUP:
                 if event.key == pygame.K_BACKSPACE:
                     backspace_held = False
             elif event.type == NEW_WORD_EVENT:
-                # Passa as velocidades que podem ter sido ajustadas
-                falling_words.append(new_word(word_list, current_min_speed, current_max_speed)) 
+                falling_words.append(new_word(word_list, current_min_speed, current_max_speed))
 
         # Lógica para backspace contínuo
         if backspace_held and input_text:
@@ -342,378 +466,359 @@ def main_game():
             if backspace_timer >= initial_backspace_delay:
                 if backspace_timer - initial_backspace_delay >= repeat_backspace_interval:
                     input_text = input_text[:-1]
-                    backspace_timer = initial_backspace_delay 
+                    backspace_timer = initial_backspace_delay
             if not input_text:
                 backspace_held = False
 
-        # Atualiza posição e checa palavras que caíram (otimizado com list comprehension)
+        # Atualiza posição e checa palavras que chegaram no chão
         words_to_remove = []
         for word in falling_words:
             word["y"] += word["speed"]
-            if word["y"] > HEIGHT:
+            if word["y"] + word["h"] >= floor_y:
                 words_to_remove.append(word)
                 bar_value = max(bar_value - ENERGY_LOSS_ON_MISS, MIN_ENERGY_FOR_GAME_OVER)
                 combo = 0
                 input_text = ""
-        
-        # Remove palavras de uma vez (mais eficiente que remove() em loop)
         for word in words_to_remove:
             falling_words.remove(word)
+        if words_to_remove:
+            sfx.play("error")
+            spawn_error_popup(error_popups, t("err_missed"), floor_y)
 
         bonus_mode = bar_value >= MAX_ENERGY
 
-        # Renderizar palavras (otimizado com cache de texto)
-        padding = 10
+        # Energia baixa: as janelinhas de erro se multiplicam (quanto menos energia, mais rápido)
+        if LOW_ENERGY_POPUPS:
+            low = MAX_ENERGY * LOW_ENERGY_THRESHOLD
+            if MIN_ENERGY_FOR_GAME_OVER < bar_value <= low:
+                now_t = pygame.time.get_ticks()
+                interval = max(450, int(2200 * bar_value / low))
+                if now_t - last_low_spawn >= interval:
+                    last_low_spawn = now_t
+                    spawn_error_popup(error_popups, random.choice(t("low_energy_msgs")), floor_y, sticky=True)
+                    sfx.play("error")
+            elif bar_value > low and any(p["sticky"] for p in error_popups):
+                error_popups[:] = [p for p in error_popups if not p["sticky"]]  # recuperou: limpa tudo
+
+        # ---------------------------- desenho ----------------------------
+        ui.draw_desktop(screen)
+
+        typed = input_text.lower()
         for word in falling_words:
-            # Usa cache de texto para evitar renderização repetida
-            text_surface = text_cache.get(word["word"], font, word.get("color", WHITE))
+            draw_word(word, typed)
 
-            text_rect = text_surface.get_rect()
-            bg_rect = pygame.Rect(
-                word["x"] - padding // 2,
-                word["y"] - padding // 2,
-                text_rect.width + padding,
-                text_rect.height + padding
-            )
+        draw_error_popups(error_popups)
+        draw_hud(score, bar_value, bonus_mode, combo)
 
-            # Cria surface apenas se necessário (reutiliza quando possível)
-            word_bg = pygame.Surface((bg_rect.width, bg_rect.height), pygame.SRCALPHA)
-            pygame.draw.rect(word_bg, BLACK, word_bg.get_rect(), border_radius=12)
-            word_bg.blit(text_surface, (padding // 2, padding // 2))
-            screen.blit(word_bg, (bg_rect.x, bg_rect.y))
+        parts = ui.draw_window(screen, input_rect, t("input_title"), icon="app", controls=("close",))
+        ui.draw_textfield(screen, parts.client.inflate(-12, -10), input_text, ui.get_font(16))
 
-        # Mostrar entrada do jogador (sempre renderiza pois muda constantemente)
-        input_text_display = input_text
-        input_surface = font.render(input_text_display, True, WHITE)
+        ui.draw_taskbar(screen, tasks=[(t("taskbar_game", n=fase_atual), True)])
 
-        padding = 20
-        bg_width = input_surface.get_width() + padding
-        bg_height = input_surface.get_height() + padding
-        bg_x = (WIDTH - bg_width) // 2
-        bg_y = int(HEIGHT * 0.88)
-
-        input_bg = pygame.Surface((bg_width, bg_height), pygame.SRCALPHA)
-        pygame.draw.rect(input_bg, BLACK, input_bg.get_rect(), border_radius=16)
-        input_bg.blit(input_surface, (padding // 2, padding // 2))
-
-        screen.blit(input_bg, (bg_x, bg_y))
-
-        # Mostrar pontuação (otimizado com cache)
-        score_text = f"Score: {score}"
-        score_surface = text_cache.get(score_text, font, WHITE)
-
-        score_bg_w = score_surface.get_width() + 20
-        score_bg_h = score_surface.get_height() + 10
-        score_bg_x = int(WIDTH * SCORE_DISPLAY_X_RATIO) - 10
-        score_bg_y = int(HEIGHT * SCORE_DISPLAY_Y_RATIO) - 5
-
-        score_bg = pygame.Surface((score_bg_w, score_bg_h), pygame.SRCALPHA)
-        pygame.draw.rect(score_bg, (0, 0, 0, 150), score_bg.get_rect(), border_radius=12)
-        screen.blit(score_bg, (score_bg_x, score_bg_y))
-        screen.blit(score_surface, (score_bg_x + 10, score_bg_y + 5))
-
-        # Barra de energia 
-        bar_w = int(WIDTH * ENERGY_BAR_WIDTH_RATIO)
-        bar_h = int(HEIGHT * ENERGY_BAR_HEIGHT_RATIO)
-        bar_x = WIDTH - bar_w - int(WIDTH * ENERGY_BAR_RIGHT_MARGIN_RATIO)
-        bar_y = int(HEIGHT * ENERGY_BAR_Y_RATIO)
-        fill = int((bar_value / MAX_ENERGY) * bar_w)
-        bar_color = GOLD if bonus_mode else GREEN
-        pygame.draw.rect(screen, (40, 40, 40), (bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4), border_radius=10)
-        pygame.draw.rect(screen, (80, 80, 80), (bar_x, bar_y, bar_w, bar_h), border_radius=8)
-        pygame.draw.rect(screen, bar_color, (bar_x, bar_y, fill, bar_h), border_radius=8)
-
-        # Combo (otimizado com cache)
-        if combo >= 1:
-            combo_multiplier = min(combo // 10 + 1, COMBO_MAX_MULTIPLIER_BASE)
-            combo_text_str = f"Combo x{combo_multiplier}"
-            combo_text = text_cache.get(combo_text_str, font, YELLOW)
-            screen.blit(combo_text, (WIDTH // 2 - combo_text.get_width() // 2, bar_y + bar_h + 10))
-
-        # Modo bônus (otimizado com cache)
-        if bonus_mode:
-            bonus_text = text_cache.get("Modo Bônus!", font, bar_color)
-            screen.blit(bonus_text, (bar_x + bar_w // 2 - bonus_text.get_width() // 2, bar_y + bar_h + BONUS_TEXT_Y_OFFSET_FROM_BAR))
-
+        # ------------------------- fim de jogo ---------------------------
         if bar_value <= MIN_ENERGY_FOR_GAME_OVER:
-            if score > max_scores.get(str(fase_atual), 0):
-                max_scores[str(fase_atual)] = score
-                game_data["max_scores"] = max_scores
-                save_game_data(game_data)
-
-            if score > 0 and (fase_atual + 1) in fases and (fase_atual + 1) not in unlocked_fases:
-                unlocked_fases.append(fase_atual + 1)
-                unlocked_fases.sort()
-                game_data["unlocked_fases"] = unlocked_fases
-                save_game_data(game_data)
-
-            pygame.mixer.music.stop() # Para a música ao finalizar o jogo
-            return draw_game_over(score) 
+            _save_progress(score)
+            pygame.mixer.music.stop()  # Para a música ao finalizar o jogo
+            sfx.play("critical")
+            if BSOD_ON_GAME_OVER:
+                ui.bsod(screen, clock, t("bsod_title"), t("bsod_lines", score=score), t("bsod_continue"))
+                ui.draw_desktop(screen)  # volta ao desktop para o diálogo de game over
+                ui.draw_taskbar(screen, tasks=[(t("taskbar_game", n=fase_atual), True)])
+            return draw_game_over(score)
 
         pygame.display.flip()
-        
+
         # FPS adaptativo baseado no hardware e performance
         frame_time = pygame.time.get_ticks() - frame_start
         performance_monitor.update(frame_time)
         clock.tick(target_fps)
 
         if not pygame.mixer.music.get_busy():
-            # Usa clock.tick em vez de wait para não bloquear
-            for _ in range(60):  # Espera ~1 segundo a 60 FPS
-                clock.tick(60) 
-            if score > max_scores.get(str(fase_atual), 0):
-                max_scores[str(fase_atual)] = score
-                game_data["max_scores"] = max_scores
-                save_game_data(game_data)
-
-            if score > 0 and (fase_atual + 1) in fases and (fase_atual + 1) not in unlocked_fases:
-                unlocked_fases.append(fase_atual + 1)
-                unlocked_fases.sort()
-                game_data["unlocked_fases"] = unlocked_fases
-                save_game_data(game_data)
-
+            # Música acabou: espera ~1 segundo e mostra "Fase concluída"
+            for _ in range(60):
+                clock.tick(60)
+            _save_progress(score)
             pygame.mixer.music.stop()
+            sfx.play("tada")
             return draw_fase_concluida(score)
 
 
-    return "menu" # Por garantia, se o loop 'running' terminar inesperadamente
-
-def draw_fase_concluida(score):
-    frame_index = 0
-    frame_timer = 0
-    FRAME_DURATION = 100  
-
-    font = pygame.font.SysFont(None, 48)
-    texto = f"Fase Concluída! Pontuação: {score}"
-
-    continuar_rect = pygame.Rect(500, 250, 300, 60)
-    reiniciar_rect = pygame.Rect(500, 360, 300, 60)
-    menu_rect = pygame.Rect(500, 470, 300, 60)
-
-    while True:
-        frame_timer += clock.get_time()
-        if frame_timer >= FRAME_DURATION:
-            frame_timer = 0
-            frame_index = (frame_index + 1) % VICTORY_FRAME_COUNT
-
-        screen.blit(VICTORY_FRAMES[frame_index], (0, 0))
-
-        draw_text_with_outline(
-            texto,
-            font,
-            text_color=WHITE,
-            outline_color=BLACK,
-            bg_color=None,
-            pos=(400, 150),
-            screen=screen
-        )
-
-        # Botões
-        mouse_pos = pygame.mouse.get_pos()
-        botoes = [
-            (continuar_rect, "Selecionar Fase"),
-            (reiniciar_rect, "Reiniciar Fase"),
-            (menu_rect, "Menu Principal")
-        ]
-
-        for rect, label in botoes:
-            cor = LIGHT_GRAY if rect.collidepoint(mouse_pos) else BLACK
-            pygame.draw.rect(screen, cor, rect, border_radius=20)
-            texto_botao = font.render(label, True, WHITE)
-            screen.blit(
-                texto_botao,
-                (
-                    rect.centerx - texto_botao.get_width() // 2,
-                    rect.centery - texto_botao.get_height() // 2
-                )
-            )
-
-        pygame.display.flip()
-
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-
-            elif event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:
-                    if continuar_rect.collidepoint(event.pos):
-                        play_button_click_sound()
-                        return "levels"
-                    elif reiniciar_rect.collidepoint(event.pos):
-                        play_button_click_sound()
-                        return "restart"
-                    elif menu_rect.collidepoint(event.pos):
-                        play_button_click_sound()
-                        return "menu"
-
+# ==========================================================================
+# Menu principal (a "área de trabalho")
+# ==========================================================================
 def draw_main_menu():
-    global frame_timer, frame_index 
+    big = ui.get_font(44, True)
+    font = ui.get_font(13)
 
-    frame_timer = 0
-    frame_index = 0
-    FRAME_DURATION = 100
+    win_w, win_h = 420, 300
+    win_rect = pygame.Rect((WIDTH - win_w) // 2, (HEIGHT - ui.TASKBAR_H - win_h) // 2, win_w, win_h)
+    parts = ui.window_parts(win_rect)
+    c = parts.client
 
-    running = True
-    while running:
-        frame_timer += clock.get_time()
-        if frame_timer >= FRAME_DURATION:
-            frame_timer = 0
-            frame_index = (frame_index + 1) % IMG_MENU_BG_FRAME_COUNT
+    play_btn = ui.Button((c.centerx - 80, c.y + 118, 160, 28), t("play"), default=True)
+    lang_btn = ui.Button((c.centerx - 80, c.y + 154, 160, 28), t("language"))
+    exit_btn = ui.Button((c.centerx - 80, c.y + 190, 160, 28), t("exit"))
 
-        screen.blit(IMG_MENU_BG[frame_index], (0, 0))
+    icon_defs = [("my_computer", "computer"), ("app", "app"), ("recycle_bin", "trash")]
+    icon_rects = [pygame.Rect(10, 10 + i * (ui.ICON_H + 10), ui.ICON_W, ui.ICON_H) for i in range(len(icon_defs))]
+    selected = None
+    last_click = (None, 0)
+    start_open = False
 
-
-        button_width = int(WIDTH * 0.25)
-        button_height = int(HEIGHT * 0.08)
-
-        play_button_x = WIDTH // 1.64 - button_width // 1
-        play_button_y = int(HEIGHT * 0.60)  # Botão JOGAR 
-
-        exit_button_x = WIDTH // 1.64 - button_width // 1
-        exit_button_y = int(HEIGHT * 0.73)  # Botão SAIR 
-
-        play_button_rect = pygame.Rect(play_button_x, play_button_y, button_width, button_height)
-        exit_button_rect = pygame.Rect(exit_button_x, exit_button_y, button_width, button_height)
-
-        mouse_pos = pygame.mouse.get_pos()
-
-        # Botão JOGAR
-        play_color = LIGHT_GRAY if play_button_rect.collidepoint(mouse_pos) else DARK_GRAY
-        pygame.draw.rect(screen, play_color, play_button_rect, border_radius=20)
-        play_text = font.render("JOGAR", True, WHITE)
-        screen.blit(play_text, (play_button_rect.centerx - play_text.get_width() // 2,
-                                play_button_rect.centery - play_text.get_height() // 2))
-
-        # Botão SAIR
-        exit_color = RED_LIGHT if exit_button_rect.collidepoint(mouse_pos) else RED_DARK
-        pygame.draw.rect(screen, exit_color, exit_button_rect, border_radius=20)
-        exit_text = font.render("SAIR", True, WHITE)
-        screen.blit(exit_text, (exit_button_rect.centerx - exit_text.get_width() // 2,
-                                exit_button_rect.centery - exit_text.get_height() // 2))
-
-        # Copyright no canto inferior direito
-        copyright_text = "© 2024 paulo augusto"
-        copyright_font = pygame.font.SysFont("Arial", max(12, WIDTH // 100))  # Fonte menor e responsiva
-        copyright_surface = copyright_font.render(copyright_text, True, WHITE)
-        copyright_x = WIDTH - copyright_surface.get_width() - 10  # 10 pixels da borda direita
-        copyright_y = HEIGHT - copyright_surface.get_height() - 10  # 10 pixels da borda inferior
-        screen.blit(copyright_surface, (copyright_x, copyright_y))
-
-        pygame.display.flip()
-
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                # ... (lógica dos botões de Play e Exit)
-                if play_button_rect.collidepoint(event.pos):
-                    play_button_click_sound()
-                    return "levels" # Sai do loop e muda o estado
-                if exit_button_rect.collidepoint(event.pos):
-                    play_button_click_sound()
-                    pygame.quit()
-                    sys.exit()
-
-        clock.tick(60) 
-
-                
-    return "menu"
-
-
-def draw_level_selection_menu():
-    global fase_atual, unlocked_fases, max_scores
-    screen.blit(FASE_MENU_BG, (0, 0))
-
-  
-    white_area_x = WIDTH * 0.15  
-    white_area_y = HEIGHT * 0.18 
-    white_area_width = WIDTH * 0.15 
-    white_area_height = HEIGHT * 0.95
-
-    
-    button_width = 100   
-    button_height = 30  
-
-    
-    total_phases = len(fases)
-    espacamento_y = button_height + 5.0 
-
-    start_x = white_area_x + (white_area_width - button_width) // 2
-
-    start_y = white_area_y + 20 # 20 pixels de padding do topo da área branca
-
-    # Botões de fase
-    for i in range(1, len(fases) + 1):
-        button_y = start_y + (i - 1) * espacamento_y
-        button_rect = pygame.Rect(start_x, button_y, button_width, button_height)
-
-        is_unlocked = (i in unlocked_fases)
-        
-        mouse_pos = pygame.mouse.get_pos()
-        if is_unlocked:
-            button_color = LIGHT_GRAY if button_rect.collidepoint(mouse_pos) else BLACK
-        else:
-            button_color = GRAY
-        
-        text_color = WHITE if is_unlocked else DARK_GRAY
-
-        pygame.draw.rect(screen, button_color, button_rect, border_radius=40) 
-        level_text = font.render(f"Fase {i}", True, text_color)
-        screen.blit(level_text, (button_rect.centerx - level_text.get_width() // 2,
-                                  button_rect.centery - level_text.get_height() // 3 - font_size // 4)) # Ajustar Y para deixar espaço para o score
-
-        # Exibir Score Máximo
-        if str(i) in max_scores:
-            score_display_text = f"PONTUAÇÂO MAXIMA: {max_scores[str(i)]}"
-            score_surface = font.render(score_display_text, True, BLACK)
-            screen.blit(score_surface, (
-                        button_rect.right + 280, 
-                        button_rect.centery - score_surface.get_height() // 2 
-                         ))
-
-
-    back_button_width = int(WIDTH * 0.10)
-    back_button_height = int(HEIGHT * 0.06)
-    back_button_rect = pygame.Rect(WIDTH * 0.02, HEIGHT * 0.88, back_button_width, back_button_height) 
-
-    mouse_pos = pygame.mouse.get_pos()
-    back_color = LIGHT_GRAY if back_button_rect.collidepoint(mouse_pos) else BLACK
-    pygame.draw.rect(screen, back_color, back_button_rect, border_radius=8)
-    back_text = font.render("VOLTAR", True, WHITE) 
-    screen.blit(back_text, (back_button_rect.centerx - back_text.get_width() // 2,
-                            back_button_rect.centery - back_text.get_height() // 2))
-
-    pygame.display.flip()
-
-    for event in pygame.event.get(): 
-        if event.type == pygame.QUIT:
+    def shut_down():
+        choice = ui.message_box(
+            screen, clock, t("shutdown_title"),
+            [t("shutdown_ask")],
+            icon="warning", buttons=[t("yes"), t("no")], default=1, cancel=1,
+            on_click=play_button_click_sound,
+        )
+        if choice == 0:
             pygame.quit()
             sys.exit()
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            mouse_x, mouse_y = event.pos
-            for i in range(1, len(fases) + 1):
-                button_y = start_y + (i - 1) * espacamento_y
-                button_rect = pygame.Rect(start_x, button_y, button_width, button_height)
 
-                if button_rect.collidepoint(mouse_x, mouse_y):
-                    if i in unlocked_fases:
+    def about():
+        ui.message_box(screen, clock, t("about_title"),
+                       ["Typing Hero 95", "© 2024 paulo augusto"],
+                       icon="info", buttons=[t("ok")], cancel=0, on_click=play_button_click_sound)
+
+    def icon_label(key):
+        return "Typing Hero" if key == "app" else t(key)
+
+    while True:
+        # textos dependem do idioma atual
+        play_btn.text, lang_btn.text, exit_btn.text = t("play"), t("language"), t("exit")
+        start_menu = ui.StartMenu([("play", t("play"), "app"), ("language", t("language"), "computer"),
+                                   ("about", t("about"), "info"), None, ("shutdown", t("shutdown"), "computer")],
+                                  banner_text=t("start_banner"))
+
+        # ---------------------------- desenho ----------------------------
+        ui.draw_desktop(screen)
+        for i, (key, kind) in enumerate(icon_defs):
+            ui.draw_desktop_icon(screen, icon_rects[i], icon_label(key), kind, selected == i)
+
+        ui.draw_window(screen, win_rect, "Typing Hero", icon="app")
+        ui.draw_text(screen, "TYPING HERO", big, ui.SHADOW, (c.centerx + 2, c.y + 46), anchor="center")
+        ui.draw_text(screen, "TYPING HERO", big, ui.NAVY, (c.centerx, c.y + 44), anchor="center")
+        ui.draw_text(screen, t("tagline"), font, ui.BLACK, (c.centerx, c.y + 88), anchor="center")
+        play_btn.draw(screen, font)
+        lang_btn.draw(screen, font)
+        exit_btn.draw(screen, font)
+        ui.draw_status_panel(screen, (c.x + 4, c.bottom - 24, c.w - 8, 20), "© 2024 paulo augusto")
+
+        ui.draw_taskbar(screen, tasks=[("Typing Hero", True)], start_pressed=start_open)
+        if start_open:
+            start_menu.draw(screen)
+        pygame.display.flip()
+
+        # ---------------------------- eventos ----------------------------
+        for event in pygame.event.get():
+            if ui.process_system_event(event):
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    start_open = False
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    play_button_click_sound()
+                    return "levels"
+                continue
+
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if ui.lang_tray_rect().collidepoint(event.pos):
+                    start_open = False
+                    play_button_click_sound()
+                    language_dialog()
+                    continue
+                if ui.start_button_rect().collidepoint(event.pos):
+                    start_open = not start_open
+                    continue
+                if start_open:
+                    choice = start_menu.hit(event.pos)
+                    start_open = False
+                    if choice == "play":
                         play_button_click_sound()
-                        fase_atual = i
-                        return "game" # Inicia o jogo na fase selecionada
+                        return "levels"
+                    if choice == "language":
+                        play_button_click_sound()
+                        language_dialog()
+                    if choice == "about":
+                        play_button_click_sound()
+                        about()
+                    if choice == "shutdown":
+                        play_button_click_sound()
+                        shut_down()
+                    continue
+
+                # Ícones do desktop: clique seleciona, duplo clique abre
+                hit = next((i for i, r in enumerate(icon_rects) if r.collidepoint(event.pos)), None)
+                now = pygame.time.get_ticks()
+                if hit is not None:
+                    if last_click[0] == hit and now - last_click[1] < 450:
+                        play_button_click_sound()
+                        key = icon_defs[hit][0]
+                        if key == "app":
+                            return "levels"
+                        if key == "my_computer":
+                            ui.message_box(screen, clock, t("sysprops_title"),
+                                           ["Typing Hero 95", t("sysprops_text")],
+                                           icon="info", buttons=[t("ok")], cancel=0)
+                        else:
+                            ui.message_box(screen, clock, t("recycle_bin"),
+                                           [t("bin_empty")],
+                                           icon="info", buttons=[t("ok")], cancel=0)
+                        last_click = (None, 0)
                     else:
-                        print(f"Fase {i} bloqueada!")
-            if back_button_rect.collidepoint(mouse_x, mouse_y):
-                play_button_click_sound() 
-                return "menu" # Volta para o menu principal
-            
-    return "levels"
+                        last_click = (hit, now)
+                    selected = hit
+                elif not win_rect.collidepoint(event.pos):
+                    selected = None
+
+            if play_btn.handle(event):
+                play_button_click_sound()
+                return "levels"
+            if lang_btn.handle(event):
+                play_button_click_sound()
+                language_dialog()
+            if exit_btn.handle(event):
+                play_button_click_sound()
+                shut_down()
+
+        clock.tick(60)
 
 
+# ==========================================================================
+# Seleção de fases (lista estilo Windows Explorer)
+# ==========================================================================
+def draw_level_selection_menu():
+    global fase_atual
 
+    font = ui.get_font(13)
+    bold = ui.get_font(13, True)
+
+    total = len(fases)
+    row_h = 20
+    head_h = 20
+    list_h = head_h + total * row_h + 4
+    client_h = 30 + list_h + 16 + 24 + 12
+    win_w = 560
+    win_h = client_h + 3 + 18 + 2 + 3
+    win_rect = pygame.Rect((WIDTH - win_w) // 2, max(4, (HEIGHT - ui.TASKBAR_H - win_h) // 2), win_w, win_h)
+    parts = ui.window_parts(win_rect)
+    c = parts.client
+
+    list_rect = pygame.Rect(c.x + 10, c.y + 30, c.w - 20, list_h)
+    col_fase = list_rect.x + 2
+    col_score = list_rect.x + 220
+    col_status = list_rect.x + 380
+    col_end = list_rect.right - 2
+
+    play_btn = ui.Button((c.right - 10 - 90 * 2 - 8, c.bottom - 12 - 24, 90, 24), t("play"), default=True)
+    back_btn = ui.Button((c.right - 10 - 90, c.bottom - 12 - 24, 90, 24), t("back"))
+
+    selected = max(unlocked_fases) if unlocked_fases else 1
+    selected = min(selected, total)
+    last_click = (None, 0)
+
+    def row_rect(i):  # i começa em 1
+        return pygame.Rect(list_rect.x + 2, list_rect.y + 2 + head_h + (i - 1) * row_h, list_rect.w - 4, row_h)
+
+    def start_level(i):
+        global fase_atual
+        play_button_click_sound()
+        fase_atual = i
+        return "game"
+
+    while True:
+        play_btn.enabled = selected in unlocked_fases
+
+        # ---------------------------- desenho ----------------------------
+        ui.draw_desktop(screen)
+        play_btn.text, back_btn.text = t("play"), t("back")
+        ui.draw_window(screen, win_rect, t("level_select_title"), icon="folder")
+        ui.draw_text(screen, t("level_select_prompt"), font, ui.BLACK, (c.x + 10, c.y + 9))
+
+        pygame.draw.rect(screen, ui.WHITE, list_rect)
+        ui.bevel(screen, list_rect, False)
+
+        # Cabeçalho das colunas
+        for x0, x1, label in ((col_fase, col_score, t("col_level")), (col_score, col_status, t("col_record")), (col_status, col_end, t("col_status"))):
+            hr = pygame.Rect(x0, list_rect.y + 2, x1 - x0, head_h)
+            pygame.draw.rect(screen, ui.FACE, hr)
+            ui.bevel_thin(screen, hr, True)
+            ui.draw_text(screen, label, font, ui.BLACK, (hr.x + 6, hr.centery - font.get_height() // 2))
+
+        for i in range(1, total + 1):
+            rr = row_rect(i)
+            unlocked = i in unlocked_fases
+            sel = (i == selected)
+            if sel:
+                pygame.draw.rect(screen, ui.NAVY, rr.inflate(-2, 0))
+            fg = ui.WHITE if sel else (ui.BLACK if unlocked else ui.SHADOW)
+            ty = rr.centery - font.get_height() // 2
+
+            ui.draw_icon(screen, "folder", (col_fase + 4, rr.centery - 8), 16)
+            ui.draw_text(screen, t("level_n", n=i), font, fg, (col_fase + 26, ty))
+            score_txt = str(max_scores[str(i)]) if str(i) in max_scores else "-"
+            ui.draw_text(screen, score_txt, font, fg, (col_score + 6, ty))
+            ui.draw_text(screen, t("unlocked") if unlocked else t("locked"), font, fg, (col_status + 6, ty))
+            if sel:
+                ui.dotted_rect(screen, rr.inflate(-2, 0), ui.WHITE)
+
+        play_btn.draw(screen, font)
+        back_btn.draw(screen, font)
+
+        ui.draw_taskbar(screen, tasks=[(t("level_select_title"), True)])
+        pygame.display.flip()
+
+        # ---------------------------- eventos ----------------------------
+        for event in pygame.event.get():
+            if ui.process_system_event(event):
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    play_button_click_sound()
+                    return "menu"
+                elif event.key == pygame.K_UP:
+                    selected = max(1, selected - 1)
+                elif event.key == pygame.K_DOWN:
+                    selected = min(total, selected + 1)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and selected in unlocked_fases:
+                    return start_level(selected)
+                continue
+
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if ui.lang_tray_rect().collidepoint(event.pos):
+                    play_button_click_sound()
+                    language_dialog()
+                    continue
+                for i in range(1, total + 1):
+                    if row_rect(i).collidepoint(event.pos):
+                        now = pygame.time.get_ticks()
+                        if last_click[0] == i and now - last_click[1] < 450 and i in unlocked_fases:
+                            return start_level(i)
+                        last_click = (i, now)
+                        selected = i
+                        break
+
+            if play_btn.handle(event):
+                return start_level(selected)
+            if back_btn.handle(event):
+                play_button_click_sound()
+                return "menu"
+
+        clock.tick(60)
+
+
+# ==========================================================================
+# Máquina de estados
+# ==========================================================================
 def run_game():
     current_state = "menu"
+
+    if SHOW_BOOT_SCREEN:
+        ui.boot_screen(screen, clock)
+        sfx.play("startup")
 
     while True:
         if current_state == "menu":
@@ -737,6 +842,7 @@ def run_game():
         else:
             pygame.quit()
             sys.exit()
+
 
 if __name__ == "__main__":
     run_game()
