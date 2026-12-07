@@ -9,7 +9,7 @@ if getattr(sys, "frozen", False):
 else:
     PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Cores usadas pela lógica do jogo (o visual Win95 fica em win95.py)
+# Cores usadas pela lógica do jogo (o visual Win98 fica em win95.py)
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 GOLD = (255, 215, 0)
@@ -19,7 +19,7 @@ YELLOW = (255, 255, 0)
 # Define se o jogo deve iniciar em tela cheia (F11 alterna durante o jogo)
 FULLSCREEN_MODE = True
 
-# Efeitos do visual Windows 95
+# Efeitos do visual Windows 98
 SHOW_BOOT_SCREEN = True      # Tela "Iniciando o Windows..." ao abrir o jogo (qualquer tecla pula)
 ERROR_POPUPS = True          # Janelinhas de erro ao errar/perder uma palavra
 ERROR_POPUP_MS = 1100        # Quanto tempo cada janelinha de erro fica na tela

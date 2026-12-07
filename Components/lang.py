@@ -133,13 +133,13 @@ S = {
     # ---- boot ----
     "boot_bios": {
         "pt": ["Typing Hero BIOS v1.0", "Memória: 640K ................ OK", "Teclado ...................... OK",
-               "Carregando Typing Hero 95..."],
+               "Carregando Typing Hero 98..."],
         "en": ["Typing Hero BIOS v1.0", "Memory: 640K ................. OK", "Keyboard ..................... OK",
-               "Loading Typing Hero 95..."],
+               "Loading Typing Hero 98..."],
         "es": ["Typing Hero BIOS v1.0", "Memoria: 640K ............... OK", "Teclado ...................... OK",
-               "Cargando Typing Hero 95..."],
+               "Cargando Typing Hero 98..."],
     },
-    "boot_edition": {"pt": "Edição Windows 95", "en": "Windows 95 Edition", "es": "Edición Windows 95"},
+    "boot_edition": {"pt": "Edição Windows 98", "en": "Windows 98 Edition", "es": "Edición Windows 98"},
     "boot_starting": {"pt": "Iniciando o Windows...", "en": "Starting Windows...", "es": "Iniciando Windows..."},
 }
 

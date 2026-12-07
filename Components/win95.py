@@ -1,5 +1,6 @@
 """
-win95.py - Mini-kit visual estilo Windows 95 para Pygame.
+win95.py - Mini-kit visual estilo Windows 98 para Pygame
+(o nome do arquivo ficou win95 para não quebrar imports e o build).
 
 Tudo é desenhado por código (retângulos, linhas e polígonos), sem imagens.
 O jogo inteiro é desenhado numa resolução lógica pequena (960x540) e o
@@ -224,6 +225,13 @@ def _make_icon(kind):
         pygame.draw.circle(s, BLUE, (16, 16), 14, 2)
         pygame.draw.circle(s, BLUE, (16, 9), 2)
         pygame.draw.rect(s, BLUE, (14, 13, 4, 11))
+    elif kind == "speaker":
+        pygame.draw.rect(s, (255, 255, 0), (6, 12, 6, 9))
+        pygame.draw.rect(s, BLACK, (6, 12, 6, 9), 2)
+        pygame.draw.polygon(s, (255, 255, 0), [(11, 12), (20, 4), (20, 28), (11, 20)])
+        pygame.draw.polygon(s, BLACK, [(11, 12), (20, 4), (20, 28), (11, 20)], 2)
+        pygame.draw.arc(s, BLACK, (17, 9, 10, 14), -1.1, 1.1, 2)
+        pygame.draw.arc(s, BLACK, (18, 4, 13, 24), -1.1, 1.1, 2)
     elif kind == "warning":
         pts = [(16, 3), (30, 28), (2, 28)]
         pygame.draw.polygon(s, YELLOW, pts)
@@ -271,6 +279,45 @@ def window_parts(rect, controls=("min", "max", "close"), compact=False):
     return WindowParts(client, tb, close, mini, maxi)
 
 
+TITLE_ACTIVE = (NAVY, (16, 132, 208))          # degradê da janela ativa (Win98)
+TITLE_INACTIVE = (INACTIVE, (192, 192, 192))   # degradê da janela inativa
+_gradient_cache = {}
+
+
+def _lighten(color, k):
+    return tuple(int(c + (255 - c) * k) for c in color[:3])
+
+
+def _hgradient(w, h, c1, c2):
+    """Superfície w x h com degradê horizontal de c1 para c2 (com cache)."""
+    key = ("h", w, h, c1, c2)
+    s = _gradient_cache.get(key)
+    if s is None:
+        s = pygame.Surface((max(w, 1), max(h, 1)))
+        for x in range(w):
+            k = x / max(w - 1, 1)
+            col = tuple(int(a + (b - a) * k) for a, b in zip(c1, c2))
+            pygame.draw.line(s, col, (x, 0), (x, h))
+        if len(_gradient_cache) > 200:
+            _gradient_cache.clear()
+        _gradient_cache[key] = s
+    return s
+
+
+def _vgradient(w, h, top, bottom):
+    """Superfície w x h com degradê vertical de `top` para `bottom` (com cache)."""
+    key = ("v", w, h, top, bottom)
+    s = _gradient_cache.get(key)
+    if s is None:
+        s = pygame.Surface((max(w, 1), max(h, 1)))
+        for y in range(h):
+            k = y / max(h - 1, 1)
+            col = tuple(int(a + (b - a) * k) for a, b in zip(top, bottom))
+            pygame.draw.line(s, col, (0, y), (w, y))
+        _gradient_cache[key] = s
+    return s
+
+
 def draw_window(surface, rect, title, active=True, icon=None,
                 controls=("min", "max", "close"), compact=False, title_color=None):
     r = pygame.Rect(rect)
@@ -279,8 +326,14 @@ def draw_window(surface, rect, title, active=True, icon=None,
     pygame.draw.rect(surface, FACE, r)
     bevel(surface, r, True)
 
-    color = title_color or (NAVY if active else INACTIVE)
-    pygame.draw.rect(surface, color, parts.titlebar)
+    # Windows 98: barra de título em degradê da esquerda (escura) para a direita (clara)
+    if title_color:
+        c1, c2 = title_color, _lighten(title_color, 0.55)
+    elif active:
+        c1, c2 = TITLE_ACTIVE
+    else:
+        c1, c2 = TITLE_INACTIVE
+    surface.blit(_hgradient(parts.titlebar.w, parts.titlebar.h, c1, c2), parts.titlebar)
 
     font = get_font(11 if compact else 13, True)
     tx = parts.titlebar.x + 3
@@ -467,9 +520,23 @@ def draw_status_panel(surface, rect, text="", font=None):
 ICON_W, ICON_H = 100, 64
 
 
+def _selected_icon(kind):
+    """Ícone com a "película" azul pontilhada que o Win98 usa no ícone selecionado."""
+    key = (kind, "selected")
+    s = _icon_cache.get(key)
+    if s is None:
+        s = get_icon(kind).copy()
+        for y in range(32):
+            for x in range(y % 2, 32, 2):
+                if s.get_at((x, y)).a > 0:
+                    s.set_at((x, y), NAVY)
+        _icon_cache[key] = s
+    return s
+
+
 def draw_desktop_icon(surface, rect, label, kind, selected=False):
     r = pygame.Rect(rect)
-    draw_icon(surface, kind, (r.centerx - 16, r.y + 2))
+    surface.blit(_selected_icon(kind) if selected else get_icon(kind), (r.centerx - 16, r.y + 2))
     font = get_font(12)
     label = fit_text(label, font, r.w)
     ts = text_surf(label, font, WHITE)
@@ -508,15 +575,27 @@ def _draw_logo(surface, x, y):
         pygame.draw.rect(surface, BLACK, (x + dx, y + dy, 6, 6), 1)
 
 
+def tray_rect():
+    """Área de notificação (bandeja) do Win98: idioma, alto-falante e relógio numa caixa só."""
+    return pygame.Rect(LOGICAL_W - 124, LOGICAL_H - TASKBAR_H + 3, 122, 22)
+
+
 def lang_tray_rect():
-    """Indicador de idioma ao lado do relógio (clicável, como o indicador de teclado do Win95)."""
-    return pygame.Rect(LOGICAL_W - 74 - 36, LOGICAL_H - TASKBAR_H + 3, 32, 22)
+    """Indicador de idioma dentro da bandeja (clicável, como o indicador de teclado do Windows)."""
+    tr = tray_rect()
+    return pygame.Rect(tr.x + 2, tr.y + 2, 26, tr.h - 4)
+
+
+def _draw_grip(surface, x, y):
+    """Alça de barra de ferramentas do Win98 (duas linhas em relevo)."""
+    for dx in (0, 3):
+        bevel_thin(surface, (x + dx, y, 3, TASKBAR_H - 8), True)
 
 
 def task_button_rect(index):
     """Retângulo do botão da `index`-ésima janela na barra de tarefas."""
-    x = start_button_rect().right + 12
-    return pygame.Rect(x + index * 193, LOGICAL_H - TASKBAR_H + 3, 190, 22)
+    x = start_button_rect().right + 14
+    return pygame.Rect(x + index * 163, LOGICAL_H - TASKBAR_H + 3, 160, 22)
 
 
 def draw_taskbar(surface, tasks=(), start_pressed=False):
@@ -537,7 +616,7 @@ def draw_taskbar(surface, tasks=(), start_pressed=False):
     _draw_logo(surface, sb.x + 6 + off, sb.centery - 7 + off)
     draw_text(surface, t("start"), get_font(13, True), BLACK, (sb.x + 25 + off, sb.centery - 7 + off))
 
-    bevel_thin(surface, (sb.right + 4, y + 4, 2, 20), False)
+    _draw_grip(surface, sb.right + 5, y + 4)
     font = get_font(13)
     for i, (title, active) in enumerate(tasks):
         tr = task_button_rect(i)
@@ -554,13 +633,15 @@ def draw_taskbar(surface, tasks=(), start_pressed=False):
         draw_icon(surface, "app", (icon_x, tr.y + 3), 16)
         draw_text(surface, fit_text(title, f, tr.w - 28), f, BLACK, (tr.x + 24, tr.centery - f.get_height() // 2))
 
-    lang_box = lang_tray_rect()
-    bevel_thin(surface, lang_box, False)
-    draw_text(surface, get_language().upper(), get_font(12, True), BLACK, lang_box.center, anchor="center")
-
-    tray = pygame.Rect(LOGICAL_W - 74, y + 3, 72, 22)
+    tray = tray_rect()
     bevel_thin(surface, tray, False)
-    draw_text(surface, time.strftime("%H:%M"), get_font(13), BLACK, tray.center, anchor="center")
+    lang_box = lang_tray_rect()
+    pygame.draw.rect(surface, NAVY, lang_box)
+    draw_text(surface, get_language().upper(), get_font(11, True), WHITE, lang_box.center, anchor="center")
+    draw_icon(surface, "speaker", (lang_box.right + 5, tray.centery - 8), 16)
+    clock_x = lang_box.right + 26
+    draw_text(surface, time.strftime("%H:%M"), get_font(13), BLACK,
+              ((clock_x + tray.right) // 2, tray.centery), anchor="center")
 
 
 class StartMenu:
@@ -569,7 +650,7 @@ class StartMenu:
     ITEM_H = 28
     SEP_H = 8
     WIDTH = 190
-    BANNER_W = 24
+    BANNER_W = 26
 
     def __init__(self, items, banner_text="Typing Hero"):
         self.items = items
@@ -609,12 +690,17 @@ class StartMenu:
         bevel(surface, r, True)
 
         banner = pygame.Rect(r.x + 3, r.y + 3, self.BANNER_W, r.h - 6)
-        pygame.draw.rect(surface, NAVY, banner)
-        # O texto vertical usa a maior fonte que couber na altura do banner
+        # Faixa lateral do Win98: degradê vertical e "Nome" em negrito + "98" normal
+        surface.blit(_vgradient(banner.w, banner.h, (0, 0, 0), (0, 0, 168)), banner)
         for size in (16, 14, 12, 11):
-            base = text_surf(self.banner_text, get_font(size, True), WHITE)
-            if base.get_width() <= banner.h - 12:
+            bold = text_surf(self.banner_text, get_font(size, True), WHITE)
+            light = text_surf("98", get_font(size), (200, 200, 200))
+            if bold.get_width() + light.get_width() + 2 <= banner.h - 12:
                 break
+        base = pygame.Surface((bold.get_width() + 2 + light.get_width(),
+                               max(bold.get_height(), light.get_height())), pygame.SRCALPHA)
+        base.blit(bold, (0, 0))
+        base.blit(light, (bold.get_width() + 2, 0))
         txt = pygame.transform.rotate(base, 90)
         old_clip = surface.get_clip()
         surface.set_clip(banner)
@@ -770,16 +856,10 @@ def get_wallpaper():
         surf = pygame.Surface((LOGICAL_W, LOGICAL_H))
         surf.fill(TEAL)
         dark, light = (0, 112, 112), (0, 146, 146)
-        # padrão de "tecido" repetido a cada 8 px
-        for y in range(0, LOGICAL_H, 8):
-            for x in range(0, LOGICAL_W, 8):
-                surf.fill(dark, (x, y, 4, 1))
-                surf.fill(dark, (x + 4, y + 4, 4, 1))
-                surf.fill(light, (x + 2, y + 2, 1, 1))
-                surf.fill(light, (x + 6, y + 6, 1, 1))
+        # Windows 98: área de trabalho verde-azulada lisa (sem padrão)
         # marca d'água no canto
         mark = get_font(30, True)
-        draw_text(surf, "Typing Hero 95", mark, (0, 100, 100),
+        draw_text(surf, "Typing Hero 98", mark, (0, 100, 100),
                   (LOGICAL_W - 16, LOGICAL_H - TASKBAR_H - 12), anchor="bottomright")
     _wallpaper = surf
     return _wallpaper
@@ -811,8 +891,24 @@ def _build_splash():
     sub = get_font(22, True)
     draw_text(s, t("boot_edition"), sub, (0, 0, 80), (LOGICAL_W // 2 + 2, 240), anchor="center")
     draw_text(s, t("boot_edition"), sub, WHITE, (LOGICAL_W // 2, 238), anchor="center")
-    draw_text(s, "© 2024 paulo augusto", get_font(12), WHITE, (12, LOGICAL_H - 10), anchor="bottomleft")
+    draw_text(s, "© 2024 paulo augusto", get_font(12), WHITE, (12, LOGICAL_H - 18), anchor="bottomleft")
     return s
+
+
+def _boot_band():
+    key = ("boot_band",)
+    band = _gradient_cache.get(key)
+    if band is None:
+        band = pygame.Surface((LOGICAL_W, 12))
+        stops = [(0, 0, 128), (16, 132, 208), (120, 200, 255), (16, 132, 208), (0, 0, 128)]
+        seg = LOGICAL_W / (len(stops) - 1)
+        for x in range(LOGICAL_W):
+            i = min(int(x / seg), len(stops) - 2)
+            k = (x - i * seg) / seg
+            col = tuple(int(a + (b - a) * k) for a, b in zip(stops[i], stops[i + 1]))
+            pygame.draw.line(band, col, (x, 0), (x, 11))
+        _gradient_cache[key] = band
+    return band
 
 
 def boot_screen(screen, clock, black_ms=1300, splash_ms=2800):
@@ -848,16 +944,11 @@ def boot_screen(screen, clock, black_ms=1300, splash_ms=2800):
                 screen.blit(splash, (0, 0))
                 draw_text(screen, t("boot_starting"), get_font(14, True), WHITE,
                           (LOGICAL_W // 2, 426), anchor="center", shadow=(0, 0, 80))
-                bar = pygame.Rect(LOGICAL_W // 2 - 160, 440, 320, 18)
-                pygame.draw.rect(screen, FACE, bar)
-                bevel_thin(screen, bar, False)
-                inner = bar.inflate(-6, -6)
-                block_w, gap = 10, 2
-                total = inner.w // (block_w + gap)
-                head = (elapsed // 70) % (total + 4)
-                for i in range(total):
-                    if 0 <= head - i < 4:
-                        pygame.draw.rect(screen, NAVY, (inner.x + i * (block_w + gap), inner.y, block_w, inner.h))
+                # Win98: faixa colorida que corre na parte de baixo da tela de abertura
+                band = _boot_band()
+                shift = (elapsed // 8) % band.get_width()
+                screen.blit(band, (-shift, LOGICAL_H - 12))
+                screen.blit(band, (band.get_width() - shift, LOGICAL_H - 12))
             pygame.display.flip()
             clock.tick(30)
     finally:

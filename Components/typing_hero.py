@@ -120,7 +120,7 @@ def play_button_click_sound():
 
 
 # ==========================================================================
-# Palavras que caem (cada uma é uma janelinha do Windows 95)
+# Palavras que caem (cada uma é uma janelinha do Windows 98)
 # ==========================================================================
 def new_word(word_pool, min_speed, max_speed):
     word = random.choice(word_pool)
@@ -601,7 +601,7 @@ def draw_main_menu():
 
     def about():
         ui.message_box(screen, clock, t("about_title"),
-                       ["Typing Hero 95", "© 2024 paulo augusto"],
+                       ["Typing Hero 98", "© 2024 paulo augusto"],
                        icon="info", buttons=[t("ok")], cancel=0, on_click=play_button_click_sound)
 
     def icon_label(key):
@@ -714,7 +714,7 @@ def draw_main_menu():
                             return "levels"
                         if key == "my_computer":
                             ui.message_box(screen, clock, t("sysprops_title"),
-                                           ["Typing Hero 95", t("sysprops_text")],
+                                           ["Typing Hero 98", t("sysprops_text")],
                                            icon="info", buttons=[t("ok")], cancel=0)
                         else:
                             ui.message_box(screen, clock, t("recycle_bin"),
