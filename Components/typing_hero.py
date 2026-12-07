@@ -44,9 +44,21 @@ except (pygame.error, FileNotFoundError) as e:
 clock = pygame.time.Clock()
 
 game_data = load_game_data()
-max_scores = game_data.get("max_scores", {})
 unlocked_fases = game_data.get("unlocked_fases", [1])  # Começa com a fase 1 desbloqueada
 set_language(game_data.get("language", "pt"))
+
+# Recordes separados por idioma: {"pt": {"1": 120, ...}, "en": {...}, "es": {...}}
+# Saves antigos tinham um único "max_scores" ({"1": 120, ...}); eles passam a contar como português.
+if "max_scores_by_lang" not in game_data:
+    old = game_data.pop("max_scores", {})
+    game_data["max_scores_by_lang"] = {"pt": old} if old else {}
+    save_game_data(game_data)
+max_scores_by_lang = game_data["max_scores_by_lang"]
+
+
+def lang_scores():
+    """Recordes do idioma selecionado (cada idioma tem os seus)."""
+    return max_scores_by_lang.setdefault(get_language(), {})
 
 fase_atual = 1
 NEW_WORD_EVENT = pygame.USEREVENT + 1
@@ -274,8 +286,11 @@ def language_dialog():
     row_rects = [pygame.Rect(c.x + 24, c.y + 36 + i * 26, c.w - 48, 22) for i in range(len(codes))]
     ok_btn = ui.Button((c.right - 10 - 80 * 2 - 8, c.bottom - 12 - 24, 80, 24), t("ok"), default=True)
     cancel_btn = ui.Button((c.right - 10 - 80, c.bottom - 12 - 24, 80, 24), t("cancel"))
+    drag = ui.WindowDrag(rect, ("close",), row_rects + [ok_btn.rect, cancel_btn.rect])
 
     while True:
+        parts = ui.window_parts(rect, controls=("close",))
+        c = parts.client
         screen.blit(background, (0, 0))
         ui.draw_window(screen, rect, t("language_title"), icon="computer", controls=("close",))
         ui.draw_text(screen, t("language_prompt"), font, ui.BLACK, (c.x + 12, c.y + 10))
@@ -290,7 +305,7 @@ def language_dialog():
         pygame.display.flip()
 
         for event in pygame.event.get():
-            if ui.process_system_event(event):
+            if ui.process_system_event(event) or drag.handle(event):
                 continue
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -327,10 +342,10 @@ def language_dialog():
 # Gameplay
 # ==========================================================================
 def _save_progress(score):
-    """Salva recorde e desbloqueia a próxima fase (mesma regra de antes)."""
-    if score > max_scores.get(str(fase_atual), 0):
-        max_scores[str(fase_atual)] = score
-        game_data["max_scores"] = max_scores
+    """Salva o recorde (no idioma atual) e desbloqueia a próxima fase (mesma regra de antes)."""
+    scores = lang_scores()
+    if score > scores.get(str(fase_atual), 0):
+        scores[str(fase_atual)] = score
         save_game_data(game_data)
 
     if score > 0 and (fase_atual + 1) in fases and (fase_atual + 1) not in unlocked_fases:
@@ -546,18 +561,26 @@ def _play_level():
 # ==========================================================================
 # Menu principal (a "área de trabalho")
 # ==========================================================================
+# Posição das janelas do menu (lembrada enquanto o jogo estiver aberto)
+_window_rects = {}
+MENU_CONTROLS = ("min", "close")
+
+
 def draw_main_menu():
     big = ui.get_font(44, True)
     font = ui.get_font(13)
 
     win_w, win_h = 420, 300
-    win_rect = pygame.Rect((WIDTH - win_w) // 2, (HEIGHT - ui.TASKBAR_H - win_h) // 2, win_w, win_h)
-    parts = ui.window_parts(win_rect)
+    win_rect = _window_rects.setdefault(
+        "main", pygame.Rect((WIDTH - win_w) // 2, (HEIGHT - ui.TASKBAR_H - win_h) // 2, win_w, win_h))
+    parts = ui.window_parts(win_rect, MENU_CONTROLS)
     c = parts.client
 
     play_btn = ui.Button((c.centerx - 80, c.y + 118, 160, 28), t("play"), default=True)
     lang_btn = ui.Button((c.centerx - 80, c.y + 154, 160, 28), t("language"))
     exit_btn = ui.Button((c.centerx - 80, c.y + 190, 160, 28), t("exit"))
+    drag = ui.WindowDrag(win_rect, MENU_CONTROLS, [play_btn.rect, lang_btn.rect, exit_btn.rect])
+    window_state = "open"   # "open", "minimized" (só na barra de tarefas) ou "closed"
 
     icon_defs = [("my_computer", "computer"), ("app", "app"), ("recycle_bin", "trash")]
     icon_rects = [pygame.Rect(10, 10 + i * (ui.ICON_H + 10), ui.ICON_W, ui.ICON_H) for i in range(len(icon_defs))]
@@ -591,21 +614,27 @@ def draw_main_menu():
                                    ("about", t("about"), "info"), None, ("shutdown", t("shutdown"), "computer")],
                                   banner_text=t("start_banner"))
 
+        parts = ui.window_parts(win_rect, MENU_CONTROLS)
+        c = parts.client
+        window_open = window_state == "open"
+        tasks = [] if window_state == "closed" else [("Typing Hero", window_open)]
+
         # ---------------------------- desenho ----------------------------
         ui.draw_desktop(screen)
         for i, (key, kind) in enumerate(icon_defs):
             ui.draw_desktop_icon(screen, icon_rects[i], icon_label(key), kind, selected == i)
 
-        ui.draw_window(screen, win_rect, "Typing Hero", icon="app")
-        ui.draw_text(screen, "TYPING HERO", big, ui.SHADOW, (c.centerx + 2, c.y + 46), anchor="center")
-        ui.draw_text(screen, "TYPING HERO", big, ui.NAVY, (c.centerx, c.y + 44), anchor="center")
-        ui.draw_text(screen, t("tagline"), font, ui.BLACK, (c.centerx, c.y + 88), anchor="center")
-        play_btn.draw(screen, font)
-        lang_btn.draw(screen, font)
-        exit_btn.draw(screen, font)
-        ui.draw_status_panel(screen, (c.x + 4, c.bottom - 24, c.w - 8, 20), "© 2024 paulo augusto")
+        if window_open:
+            ui.draw_window(screen, win_rect, "Typing Hero", icon="app", controls=MENU_CONTROLS)
+            ui.draw_text(screen, "TYPING HERO", big, ui.SHADOW, (c.centerx + 2, c.y + 46), anchor="center")
+            ui.draw_text(screen, "TYPING HERO", big, ui.NAVY, (c.centerx, c.y + 44), anchor="center")
+            ui.draw_text(screen, t("tagline"), font, ui.BLACK, (c.centerx, c.y + 88), anchor="center")
+            play_btn.draw(screen, font)
+            lang_btn.draw(screen, font)
+            exit_btn.draw(screen, font)
+            ui.draw_status_panel(screen, (c.x + 4, c.bottom - 24, c.w - 8, 20), "© 2024 paulo augusto")
 
-        ui.draw_taskbar(screen, tasks=[("Typing Hero", True)], start_pressed=start_open)
+        ui.draw_taskbar(screen, tasks=tasks, start_pressed=start_open)
         if start_open:
             start_menu.draw(screen)
         pygame.display.flip()
@@ -614,16 +643,33 @@ def draw_main_menu():
         for event in pygame.event.get():
             if ui.process_system_event(event):
                 continue
+            if window_open and not start_open and drag.handle(event):
+                continue
 
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     start_open = False
-                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and window_open:
                     play_button_click_sound()
                     return "levels"
                 continue
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                # Botões da barra de título: _ minimiza, X fecha
+                if window_open and not start_open:
+                    if parts.close.collidepoint(event.pos):
+                        play_button_click_sound()
+                        window_state = "closed"
+                        continue
+                    if parts.minimize.collidepoint(event.pos):
+                        play_button_click_sound()
+                        window_state = "minimized"
+                        continue
+                # Botão da janela na barra de tarefas: alterna entre minimizada e aberta
+                if tasks and ui.task_button_rect(0).collidepoint(event.pos):
+                    start_open = False
+                    window_state = "minimized" if window_open else "open"
+                    continue
                 if ui.lang_tray_rect().collidepoint(event.pos):
                     start_open = False
                     play_button_click_sound()
@@ -650,13 +696,21 @@ def draw_main_menu():
                     continue
 
                 # Ícones do desktop: clique seleciona, duplo clique abre
-                hit = next((i for i, r in enumerate(icon_rects) if r.collidepoint(event.pos)), None)
+                # (a janela aberta fica por cima dos ícones)
+                on_window = window_open and win_rect.collidepoint(event.pos)
+                hit = None if on_window else next(
+                    (i for i, r in enumerate(icon_rects) if r.collidepoint(event.pos)), None)
                 now = pygame.time.get_ticks()
                 if hit is not None:
                     if last_click[0] == hit and now - last_click[1] < 450:
                         play_button_click_sound()
                         key = icon_defs[hit][0]
                         if key == "app":
+                            if not window_open:      # janela fechada/minimizada: reabre
+                                window_state = "open"
+                                last_click = (None, 0)
+                                selected = hit
+                                continue
                             return "levels"
                         if key == "my_computer":
                             ui.message_box(screen, clock, t("sysprops_title"),
@@ -670,9 +724,11 @@ def draw_main_menu():
                     else:
                         last_click = (hit, now)
                     selected = hit
-                elif not win_rect.collidepoint(event.pos):
+                elif not on_window:
                     selected = None
 
+            if not window_open:
+                continue
             if play_btn.handle(event):
                 play_button_click_sound()
                 return "levels"
@@ -702,18 +758,15 @@ def draw_level_selection_menu():
     client_h = 30 + list_h + 16 + 24 + 12
     win_w = 560
     win_h = client_h + 3 + 18 + 2 + 3
-    win_rect = pygame.Rect((WIDTH - win_w) // 2, max(4, (HEIGHT - ui.TASKBAR_H - win_h) // 2), win_w, win_h)
-    parts = ui.window_parts(win_rect)
+    controls = ("close",)
+    win_rect = _window_rects.setdefault(
+        "levels", pygame.Rect((WIDTH - win_w) // 2, max(4, (HEIGHT - ui.TASKBAR_H - win_h) // 2), win_w, win_h))
+    parts = ui.window_parts(win_rect, controls)
     c = parts.client
-
-    list_rect = pygame.Rect(c.x + 10, c.y + 30, c.w - 20, list_h)
-    col_fase = list_rect.x + 2
-    col_score = list_rect.x + 220
-    col_status = list_rect.x + 380
-    col_end = list_rect.right - 2
 
     play_btn = ui.Button((c.right - 10 - 90 * 2 - 8, c.bottom - 12 - 24, 90, 24), t("play"), default=True)
     back_btn = ui.Button((c.right - 10 - 90, c.bottom - 12 - 24, 90, 24), t("back"))
+    drag = ui.WindowDrag(win_rect, controls, [play_btn.rect, back_btn.rect])
 
     selected = max(unlocked_fases) if unlocked_fases else 1
     selected = min(selected, total)
@@ -729,19 +782,30 @@ def draw_level_selection_menu():
         return "game"
 
     while True:
+        # Layout recalculado a cada quadro (a janela pode ter sido arrastada)
+        parts = ui.window_parts(win_rect, controls)
+        c = parts.client
+        list_rect = pygame.Rect(c.x + 10, c.y + 30, c.w - 20, list_h)
+        col_fase = list_rect.x + 2
+        col_score = list_rect.x + 220
+        col_status = list_rect.x + 380
+        col_end = list_rect.right - 2
+
         play_btn.enabled = selected in unlocked_fases
+        scores = lang_scores()  # recordes do idioma atual
 
         # ---------------------------- desenho ----------------------------
         ui.draw_desktop(screen)
         play_btn.text, back_btn.text = t("play"), t("back")
-        ui.draw_window(screen, win_rect, t("level_select_title"), icon="folder")
+        ui.draw_window(screen, win_rect, t("level_select_title"), icon="folder", controls=controls)
         ui.draw_text(screen, t("level_select_prompt"), font, ui.BLACK, (c.x + 10, c.y + 9))
 
         pygame.draw.rect(screen, ui.WHITE, list_rect)
         ui.bevel(screen, list_rect, False)
 
         # Cabeçalho das colunas
-        for x0, x1, label in ((col_fase, col_score, t("col_level")), (col_score, col_status, t("col_record")), (col_status, col_end, t("col_status"))):
+        record_label = f"{t('col_record')} ({get_language().upper()})"
+        for x0, x1, label in ((col_fase, col_score, t("col_level")), (col_score, col_status, record_label), (col_status, col_end, t("col_status"))):
             hr = pygame.Rect(x0, list_rect.y + 2, x1 - x0, head_h)
             pygame.draw.rect(screen, ui.FACE, hr)
             ui.bevel_thin(screen, hr, True)
@@ -758,7 +822,7 @@ def draw_level_selection_menu():
 
             ui.draw_icon(screen, "folder", (col_fase + 4, rr.centery - 8), 16)
             ui.draw_text(screen, t("level_n", n=i), font, fg, (col_fase + 26, ty))
-            score_txt = str(max_scores[str(i)]) if str(i) in max_scores else "-"
+            score_txt = str(scores[str(i)]) if str(i) in scores else "-"
             ui.draw_text(screen, score_txt, font, fg, (col_score + 6, ty))
             ui.draw_text(screen, t("unlocked") if unlocked else t("locked"), font, fg, (col_status + 6, ty))
             if sel:
@@ -772,7 +836,7 @@ def draw_level_selection_menu():
 
         # ---------------------------- eventos ----------------------------
         for event in pygame.event.get():
-            if ui.process_system_event(event):
+            if ui.process_system_event(event) or drag.handle(event):
                 continue
 
             if event.type == pygame.KEYDOWN:
@@ -788,6 +852,9 @@ def draw_level_selection_menu():
                 continue
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if parts.close.collidepoint(event.pos):   # X da janela: volta ao menu
+                    play_button_click_sound()
+                    return "menu"
                 if ui.lang_tray_rect().collidepoint(event.pos):
                     play_button_click_sound()
                     language_dialog()

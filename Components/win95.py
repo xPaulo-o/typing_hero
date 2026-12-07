@@ -51,9 +51,12 @@ GOLD = (255, 215, 0)
 BLUE = (0, 0, 255)
 
 # --------------------------------------------------------------------------
-# Fontes e texto (sem antialias, como no Windows 95)
+# Fontes e texto
 # --------------------------------------------------------------------------
-_FONT_NAMES = "microsoftsansserif,tahoma,segoeui,dejavusans,liberationsans,arial"
+# Tahoma tem desenho mais limpo que a Microsoft Sans Serif em tamanhos pequenos.
+_FONT_NAMES = "tahoma,microsoftsansserif,segoeui,dejavusans,liberationsans,arial"
+# True = letras suavizadas (mais nítidas e fáceis de ler). False = serrilhado 100% retrô.
+TEXT_ANTIALIAS = True
 _fonts = {}
 _text_cache = {}
 
@@ -85,13 +88,13 @@ def get_mono(size=14):
 
 
 def text_surf(text, font, color):
-    """Texto renderizado SEM antialias (bordas serrilhadas = visual retrô), com cache."""
+    """Texto renderizado (suavizado conforme TEXT_ANTIALIAS), com cache."""
     key = (text, id(font), color)
     surf = _text_cache.get(key)
     if surf is None:
         if len(_text_cache) > 800:
             _text_cache.clear()
-        surf = font.render(text, False, color)
+        surf = font.render(text, TEXT_ANTIALIAS, color)
         _text_cache[key] = surf
     return surf
 
@@ -317,6 +320,50 @@ def _draw_caption_button(surface, rect, glyph):
         pygame.draw.line(surface, BLACK, (cx - w // 2, cy - h // 2 + 1), (cx + w // 2 - 1, cy - h // 2 + 1))
 
 
+class WindowDrag:
+    """
+    Deixa uma janela ser arrastada pela barra de título, como no Windows.
+    `rect` é o pygame.Rect da janela; ele (e os retângulos em `attached`, como os
+    botões dentro da janela) é movido no lugar. handle(event) retorna True quando
+    o evento foi usado pelo arrasto.
+    """
+
+    def __init__(self, rect, controls=("min", "max", "close"), attached=()):
+        self.rect = rect
+        self.controls = controls
+        self.attached = list(attached)
+        self._grab = None
+
+    @property
+    def dragging(self):
+        return self._grab is not None
+
+    def move_to(self, x, y):
+        # Mantém pelo menos um pedaço da barra de título visível acima da barra de tarefas
+        x = max(60 - self.rect.w, min(x, LOGICAL_W - 60))
+        y = max(0, min(y, LOGICAL_H - TASKBAR_H - 22))
+        dx, dy = x - self.rect.x, y - self.rect.y
+        if dx or dy:
+            self.rect.move_ip(dx, dy)
+            for r in self.attached:
+                r.move_ip(dx, dy)
+
+    def handle(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            parts = window_parts(self.rect, self.controls)
+            buttons = [b for b in (parts.close, parts.minimize, parts.maximize) if b]
+            if parts.titlebar.collidepoint(event.pos) and not any(b.collidepoint(event.pos) for b in buttons):
+                self._grab = (event.pos[0] - self.rect.x, event.pos[1] - self.rect.y)
+                return True
+        elif event.type == pygame.MOUSEMOTION and self._grab is not None:
+            self.move_to(event.pos[0] - self._grab[0], event.pos[1] - self._grab[1])
+            return True
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self._grab is not None:
+            self._grab = None
+            return True
+        return False
+
+
 # --------------------------------------------------------------------------
 # Botão
 # --------------------------------------------------------------------------
@@ -451,7 +498,7 @@ def _dither(w, h):
 
 
 def start_button_rect():
-    return pygame.Rect(2, LOGICAL_H - TASKBAR_H + 3, 66, 22)
+    return pygame.Rect(2, LOGICAL_H - TASKBAR_H + 3, 74, 22)
 
 
 def _draw_logo(surface, x, y):
@@ -464,6 +511,12 @@ def _draw_logo(surface, x, y):
 def lang_tray_rect():
     """Indicador de idioma ao lado do relógio (clicável, como o indicador de teclado do Win95)."""
     return pygame.Rect(LOGICAL_W - 74 - 36, LOGICAL_H - TASKBAR_H + 3, 32, 22)
+
+
+def task_button_rect(index):
+    """Retângulo do botão da `index`-ésima janela na barra de tarefas."""
+    x = start_button_rect().right + 12
+    return pygame.Rect(x + index * 193, LOGICAL_H - TASKBAR_H + 3, 190, 22)
 
 
 def draw_taskbar(surface, tasks=(), start_pressed=False):
@@ -484,12 +537,10 @@ def draw_taskbar(surface, tasks=(), start_pressed=False):
     _draw_logo(surface, sb.x + 6 + off, sb.centery - 7 + off)
     draw_text(surface, t("start"), get_font(13, True), BLACK, (sb.x + 25 + off, sb.centery - 7 + off))
 
-    x = sb.right + 8
-    bevel_thin(surface, (x - 4, y + 4, 2, 20), False)
-    x += 4
+    bevel_thin(surface, (sb.right + 4, y + 4, 2, 20), False)
     font = get_font(13)
-    for title, active in tasks:
-        tr = pygame.Rect(x, y + 3, 190, 22)
+    for i, (title, active) in enumerate(tasks):
+        tr = task_button_rect(i)
         if active:
             surface.blit(_dither(tr.w, tr.h), tr)
             pygame.draw.rect(surface, BLACK, tr, 1)
@@ -502,7 +553,6 @@ def draw_taskbar(surface, tasks=(), start_pressed=False):
         icon_x = tr.x + 4
         draw_icon(surface, "app", (icon_x, tr.y + 3), 16)
         draw_text(surface, fit_text(title, f, tr.w - 28), f, BLACK, (tr.x + 24, tr.centery - f.get_height() // 2))
-        x += tr.w + 3
 
     lang_box = lang_tray_rect()
     bevel_thin(surface, lang_box, False)
@@ -642,8 +692,10 @@ def message_box(screen, clock, title, lines, icon, buttons,
     bx = rect.centerx - btns_total // 2
     btns = [Button((bx + i * (btn_w + gap), by, btn_w, btn_h), label) for i, label in enumerate(buttons)]
     focus = default
+    drag = WindowDrag(rect, ("close",), [b.rect for b in btns])
 
     while True:
+        parts = window_parts(rect, controls=("close",))
         screen.blit(background, (0, 0))
         draw_window(screen, rect, title, controls=("close",))
 
@@ -660,7 +712,7 @@ def message_box(screen, clock, title, lines, icon, buttons,
         pygame.display.flip()
 
         for event in pygame.event.get():
-            if process_system_event(event):
+            if process_system_event(event) or drag.handle(event):
                 continue
             if event.type == pygame.KEYDOWN:
                 if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):

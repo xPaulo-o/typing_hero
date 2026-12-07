@@ -17,9 +17,9 @@ def load_game_data():
             try:
                 data = json.load(f)
             except json.JSONDecodeError: # Caso o arquivo esteja corrompido
-                data = {"max_scores": {}, "unlocked_fases": [1]} # Resetar dados
+                data = {"max_scores_by_lang": {}, "unlocked_fases": [1]} # Resetar dados
             return data
-    return {"max_scores": {}, "unlocked_fases": [1]} # Inicia com fase 1 desbloqueada e sem scores
+    return {"max_scores_by_lang": {}, "unlocked_fases": [1]} # Inicia com fase 1 desbloqueada e sem scores
 
 def save_game_data(data):
     with open(SAVE_FILE, 'w') as f:
